@@ -1,0 +1,11 @@
+{
+  "id": "id7-native-display-fix",
+  "version": "0.2.3",
+  "inputRelease": "joint-hysteresis-v0.2.3-ebf5421e4735",
+  "inputArchiveSha256": "92054f233f70f01f101c064cbc546c6782ff11700a1510d0f870608a3da2c0c5",
+  "inputManifestSha256": "cc2842cc0c5c7c43fd6f77ec35a921c4169d20d389be8974846f4594ad829c24",
+  "previousRelease": "joint-recovery-20261117-v0.2.2-587f70d3d343",
+  "previousManifestSha256": "80c821f68d31a2a335f40d9b61716adeb79f05293236d2d675e3d7d405c3178d",
+  "compatibilityManifestSha256": "f6569ddd91baa0caa50ab158bdbd0631dc4d980da53942c15d9c6deebf530585",
+  "baselineRuntimeSha256": "43b148e03c72d43752e9a9e4a437fe5f214c029d4052455c240143c3862a0a19"
+}

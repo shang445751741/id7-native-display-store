@@ -1,0 +1,16 @@
+/dist/
+/inputs/
+/captures/
+/private/
+__pycache__/
+*.py[cod]
+*.tgz
+*.tar.gz
+*.mgu
+*.so
+.env*
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+known_hosts*
