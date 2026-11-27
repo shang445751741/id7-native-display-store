@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "id": "id7_display_status",
+  "version": "0.1.0",
+  "mguHmi": ["ID7"],
+  "tree": "package",
+  "modules": ["src/app.js", "src/status.js"],
+  "sdk": ["oap-sdk/src/core/OnlineApp.js"]
+}

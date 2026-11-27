@@ -16,6 +16,14 @@ MAX_PAYLOAD_BYTES = 4 * 1024 * 1024
 SAFE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*')
 BASE = '/var/opt/native-gforce/releases/'
 ENTRIES = {'entry-guard.sh': 'guard.sh', 'entry-source.sh': 'start-source.sh'}
+FEATURE_FILES = {
+    'shared': ('hmi-native-gforce.so', 'supervisor.js', 'control.js', 'module.sha256'),
+    'G-dot': ('source.js', 'worker.js', 'g_supervisor.js', 'status.js'),
+    'boost': ('boost_worker.js', 'boost_status.js', 'pressure_supervisor.js', 'pressure_source.js', 'tasu_pressure.js'),
+}
+STORE_DESCRIPTION = ('功能一：原厂两处 G 圆点防抖，正常重启后自动供数。'
+                     '功能二：原厂增压条适配，手动一次、最多 180 秒，默认关闭，有负荷显示待验证。'
+                     '只支持指定的 v0.2.2 恢复版。要显示应用图标，请安装「仪表修复」应用。')
 
 
 def sha(data):
@@ -85,6 +93,17 @@ def make_payload(archive, profile):
     # Keep build evidence local. Copy only the metadata fields needed to describe
     # the Store payload; these metadata fields are not used by the installer.
     meta = json.loads(files['package.json'])
+    for feature, names in FEATURE_FILES.items():
+        for filename in names:
+            if not files.get(filename):
+                raise ValueError(f'Incomplete {feature} feature: {filename}')
+    if meta.get('gContinuous') is not True or meta.get('gSmoothingTauMs') != 120 or meta.get('gDisplayHysteresisG') != 0.003:
+        raise ValueError('Unexpected G-dot display settings')
+    if meta.get('manualPressureStart') is not True or meta.get('pressureTrialSeconds') != 180:
+        raise ValueError('Expected a manual 180-second boost trial')
+    # The consumed trial is keyed by the module digest, not by the Store release.
+    if files['module.sha256'] != (sha(files['hmi-native-gforce.so']) + '\n').encode():
+        raise ValueError('Boost trial module fingerprint differs')
     files['package.json'] = json_bytes({
         'version': target, 'releasePath': BASE + target, 'upgradeFrom': previous,
         'moduleSha256': meta['moduleSha256'], 'gSourceSha256': meta['gSourceSha256'],
@@ -113,9 +132,28 @@ def make_tar(files):
     return dest.getvalue()
 
 
-def build(archive, output, profile, asset_url=None):
-    if asset_url:
-        url = urlsplit(asset_url)
+def source_app():
+    # Explicit inputs, never recursively archive a working tree or vendor the BMW SDK.
+    root = ROOT / 'app'
+    resources = ['package.json', 'manifest.json', 'permissions.json', 'config/base.json', 'npm-shrinkwrap.json',
+                 'rhmiData/application.json', 'rhmiData/uiDescriptions/ID7/application.xml',
+                 'rhmiData/uiDescriptions/ID7/uiDescription.json', 'rhmiData/variantGroups/Common/images/display_repair.png',
+                 'rhmiData/variantGroups/Common/texts/en_GB.json', 'rhmiData/variantGroups/Common/texts/zh_CN.json']
+    spec = json.loads((root / 'mgu-app.json').read_bytes())
+    package = json.loads((root / 'package/package.json').read_bytes())
+    if spec['tree'] != 'package' or (package['name'], package['version']) != (spec['id'], spec['version']):
+        raise ValueError('OAP source and package identity differ')
+    names = ['mgu-app.json'] + spec['modules'] + ['package/' + file for file in resources]
+    return spec, make_tar({file: (root / file).read_bytes() for file in names})
+
+
+def build(archive, output, profile, asset_url=None, app_asset_url=None):
+    if bool(asset_url) != bool(app_asset_url):
+        raise ValueError('GitHub catalogs need both the tool and app asset URLs')
+    for target in (asset_url, app_asset_url):
+        if not target:
+            continue
+        url = urlsplit(target)
         if url.scheme != 'https' or not url.hostname or url.username is not None or url.password is not None:
             raise ValueError('Catalog asset URL must use HTTPS without embedded credentials')
     tool_id, version = profile['id'], profile['version']
@@ -132,10 +170,20 @@ def build(archive, output, profile, asset_url=None):
                      activate=['node', 'lifecycle.js', 'activate'], deactivate=['node', 'lifecycle.js', 'deactivate'],
                      units=[], restart=[])
     artifact = make_tar(dict({f'files/{n}': d for n, d in body.items()}, **{'component.json': json_bytes(component)}))
-    catalog = {'schema': 2, 'components': [dict(overview, optional=True, uninstallable=True, artifact={
+    # Only the catalog wording changes: do not replace a versioned .tgz with different bytes.
+    catalog = {'schema': 2, 'components': [dict(overview, description=STORE_DESCRIPTION, optional=True, uninstallable=True, artifact={
         'name': name, 'size': len(artifact), 'sha256': sha(artifact), 'url': asset_url or name})]}
+    spec, app = source_app()
+    app_name = f"{spec['id']}@{spec['version']}.tgz"
+    catalog['components'].append({
+        'id': spec['id'], 'kind': 'app', 'version': spec['version'], 'title': '仪表修复',
+        'description': '在 iDrive 应用列表打开，查看原厂 G 圆点供数和增压试验状态。只读，无启动试验开关。',
+        'build': 'unit', 'mguHmi': spec['mguHmi'], 'uninstallable': True, 'requires': {tool_id: version},
+        'artifact': {'name': app_name, 'size': len(app), 'sha256': sha(app), 'url': app_asset_url or app_name},
+    })
     output.mkdir(parents=True, exist_ok=False)
     (output / name).write_bytes(artifact)
+    (output / app_name).write_bytes(app)
     (output / 'catalog.json').write_bytes(json_bytes(catalog))
     return catalog
 
@@ -144,11 +192,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--payload', required=True, type=Path, help='Approved local v0.2.3 tar.gz (not read from the network)')
     parser.add_argument('--output', required=True, type=Path, help='New output directory; refuses to overwrite')
-    parser.add_argument('--asset-url', help='Optional HTTPS Release asset URL; default is local/USB')
+    parser.add_argument('--asset-url', help='HTTPS Release asset URL for the native tool (omit both URLs for USB)')
+    parser.add_argument('--app-asset-url', help='HTTPS Release asset URL for the OAP status app')
     args = parser.parse_args()
     profile = json.loads((ROOT / 'tool/profile.json').read_text())
     try:
-        result = build(args.payload, args.output, profile, args.asset_url)
+        result = build(args.payload, args.output, profile, args.asset_url, args.app_asset_url)
     except (OSError, KeyError, ValueError, tarfile.TarError) as error:
         parser.exit(1, f'Build refused: {error}\n')
     print(json_bytes(result).decode(), end='')

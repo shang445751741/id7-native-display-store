@@ -1,0 +1,25 @@
+{
+  "name": "id7_display_status",
+  "version": "0.1.0",
+  "description": "ID7 原厂仪表修复状态",
+  "main": "javascript/runner.js",
+  "mguHmi": [
+    "ID7"
+  ],
+  "mguLocalOnly": true,
+  "engines": {
+    "node": ">=8.7.0"
+  },
+  "oapAppSettings": {
+    "maxDiskUsage": 20971520,
+    "cpuLimit": 30,
+    "memoryThresholdKB": 153600,
+    "priority": "PRIO_LOW",
+    "visibility": "FOREGROUND",
+    "latencyClass": "FOREGROUND",
+    "loggingId": "ID7S",
+    "userLoginRequired": false,
+    "backgroundPriority": 200,
+    "someipManifest": "manifest.json"
+  }
+}
